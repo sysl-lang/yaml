@@ -8,14 +8,14 @@
 // This is the block a consumer writes to reach it:
 //
 //     dependencies {
-//       yaml { git = "github.com/sysl-lang/yaml", version = "0.1.1" }
+//       yaml { git = "github.com/sysl-lang/yaml", version = "0.1.2" }
 //     }
 //
 // The coordinate names the package, `yaml`; the module a program imports is `sh.sysl.yaml`.
 
 package {
   name    = "yaml"
-  version = "0.1.1"
+  version = "0.1.2"
 
   // The oldest compiler this was written and tested against, rather than a bisected minimum. `c
   // const` over `sizeof`, `opaque struct`, `@link` and `@include` are all much older than this.
