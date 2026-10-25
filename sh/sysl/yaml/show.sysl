@@ -24,7 +24,7 @@ private flow(v: Value, out: *Writer)
     v match
         Null -> out.write("null".bytes)
         Bool(b) -> out.write(if b then "true".bytes else "false".bytes)
-        Int(n) -> out.write(str(n).bytes)
+        Int(n) -> out.write(n.to_string().bytes)
         Real(x) -> out.write(real_text(x).bytes)
         Str(s) -> quote(s, out)
 
@@ -110,4 +110,4 @@ private escape_of(b: u8) -> string
     elif b < 32 then "\\x" + hex_of(b >> 4) + hex_of(b & 15)
     else ""
 
-private hex_of(n: u8) -> string = if n < 10 then str(n) else str(char(u8('a') + n - 10))
+private hex_of(n: u8) -> string = if n < 10 then n.to_string() else char(u8('a') + n - 10).to_string()

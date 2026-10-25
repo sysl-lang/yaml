@@ -1,6 +1,7 @@
 module sh.sysl.yaml
 
 import sh.sysl.yaml.c
+import sysl.raw.ptr_cast
 import sysl.slices.as_ptr
 import sysl.text.{from_cstring, from_utf8}
 

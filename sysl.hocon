@@ -23,7 +23,7 @@ package {
   // **0.0.94 is a real floor rather than the day's release**, and it is the `pkg_config` block
   // below: card `0380` is what let a `.pc` name hold a dot, and libyaml files as `yaml-0.1`. An
   // older compiler refuses this manifest outright.
-  sysl = "0.0.94"
+  sysl = "0.6.0"
 }
 
 // **`heap`, because a document's size is not known until it has been read.** A mapping is a

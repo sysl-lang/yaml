@@ -441,27 +441,27 @@ a_tab_where_an_indent_belongs_is_refused() =
 
 // -- The rendering ----------------------------------------------------------------------------------------
 
-// `str(v)` exists for `print` and for what an `assert_eq` shows when it fails. It is flow style with
+// `v.to_string()` exists for `print` and for what an `assert_eq` shows when it fails. It is flow style with
 // everything quoted, which is the one rendering that needs no decisions — and it reads back.
 @test
 a_value_renders_and_reads_back() =
     val v = parse("a: [1, 2.5, true, null, \"x\"]\nb: {c: d}\n").expect("a document")
 
-    assert_eq(str(v), "{\"a\": [1, 2.5, true, null, \"x\"], \"b\": {\"c\": \"d\"}}", "the flow rendering")
-    assert_eq(parse(str(v)).expect("it is a document"), v, "and it reads back as what it was")
+    assert_eq(v.to_string(), "{\"a\": [1, 2.5, true, null, \"x\"], \"b\": {\"c\": \"d\"}}", "the flow rendering")
+    assert_eq(parse(v.to_string()).expect("it is a document"), v, "and it reads back as what it was")
 
 @test
 the_rendering_escapes_what_it_must() =
     val v = parse("a: \"tab\\there\"\nb: \"new\\nline\"\n").expect("a document")
 
-    assert_eq(str(v), "{\"a\": \"tab\\there\", \"b\": \"new\\nline\"}", "control characters are escaped")
-    assert_eq(parse(str(v)).expect("still a document").get("a").unwrap(), Str("tab\there"), "and read back")
+    assert_eq(v.to_string(), "{\"a\": \"tab\\there\", \"b\": \"new\\nline\"}", "control characters are escaped")
+    assert_eq(parse(v.to_string()).expect("still a document").get("a").unwrap(), Str("tab\there"), "and read back")
 
 @test
 infinity_renders_as_yaml_spells_it() =
     val v = parse("a: .inf\nb: .nan\n").expect("a document")
 
-    assert_eq(str(v), "{\"a\": .inf, \"b\": .nan}", "YAML has a spelling for both, where JSON has none")
+    assert_eq(v.to_string(), "{\"a\": .inf, \"b\": .nan}", "YAML has a spelling for both, where JSON has none")
 
 // -- The value's own members ---------------------------------------------------------------------------------
 
