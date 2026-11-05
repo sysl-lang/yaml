@@ -107,7 +107,7 @@ enum Value
      * document it did not write cannot usefully tell them apart.
      */
     at(self, i: usize) -> Option[Value] = self match
-        Seq(items) -> if i < items.len() then Some(items.at(i)) else None
+        Seq(items) -> if i < items.len() then Some(items[i]) else None
         _ -> None
 
     /** The entry at a position, for a mapping — key and value together, in the order the document
@@ -115,7 +115,7 @@ enum Value
      * only way to reach an entry whose key is not a string.
      */
     entry(self, i: usize) -> Option[Entry] = self match
-        Map(entries) -> if i < entries.len() then Some(entries.at(i)) else None
+        Map(entries) -> if i < entries.len() then Some(entries[i]) else None
         _ -> None
 
     /** The value written under a string key, or `None` where there is none.
@@ -131,7 +131,7 @@ enum Value
         self match
             Map(entries) ->
                 for i in 0..<entries.len()
-                    val e = entries.at(i)
+                    val e = entries[i]
 
                     if e.key == Str(key) then return Some(e.value)
 
@@ -177,7 +177,7 @@ impl Eq for Value
                     if a.len() != b.len() then return false
 
                     for i in 0..<a.len()
-                        if a.at(i) != b.at(i) then return false
+                        if a[i] != b[i] then return false
 
                     true
                 _ -> false
@@ -186,8 +186,8 @@ impl Eq for Value
                     if a.len() != b.len() then return false
 
                     for i in 0..<a.len()
-                        val x = a.at(i)
-                        val y = b.at(i)
+                        val x = a[i]
+                        val y = b[i]
 
                         if x.key != y.key || x.value != y.value then return false
 

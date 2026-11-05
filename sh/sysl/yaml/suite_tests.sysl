@@ -605,4 +605,4 @@ private first_problem(problems: Buf[string]) -> string =
     if problems.is_empty() then
         "every case agreed"
     else
-        s"${problems.at(0)} (and ${problems.len() - 1} more)"
+        s"${problems[0]} (and ${problems.len() - 1} more)"

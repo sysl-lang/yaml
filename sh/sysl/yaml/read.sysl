@@ -77,7 +77,7 @@ private struct Loader
         while i > 0
             i -= 1
 
-            val a = self.anchors.at(i)
+            val a = self.anchors[i]
 
             if a.name == name
                 self.charge(a.nodes)?
@@ -208,7 +208,7 @@ parse_with(text: string, limits: Limits) -> Result[Value, Error]
     if docs.len() == 0 then
         Ok(Null)
     elif docs.len() == 1 then
-        Ok(docs.at(0))
+        Ok(docs[0])
     else
         Err(NotOneDocument(docs.len()))
 end parse_with

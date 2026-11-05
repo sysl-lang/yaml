@@ -34,7 +34,7 @@ private flow(v: Value, out: *Writer)
             for i in 0..<items.len()
                 if i > 0 then out.write(", ".bytes)
 
-                flow(items.at(i), out)
+                flow(items[i], out)
 
             out.write("]".bytes)
 
@@ -44,7 +44,7 @@ private flow(v: Value, out: *Writer)
             for i in 0..<entries.len()
                 if i > 0 then out.write(", ".bytes)
 
-                val e = entries.at(i)
+                val e = entries[i]
 
                 flow(e.key, out)
                 out.write(": ".bytes)

@@ -74,16 +74,16 @@ events_arrive_with_what_the_document_wrote() =
 
             _ -> ()
 
-    assert_eq(kinds.at(0), "doc ---", "the document opened explicitly")
+    assert_eq(kinds[0], "doc ---", "the document opened explicitly")
     assert_eq(anchors.len(), usize(1), "one anchor was written")
-    assert_eq(anchors.at(0), "a", "and it is called a")
+    assert_eq(anchors[0], "a", "and it is called a")
     assert_eq(aliases.len(), usize(1), "the alias is not resolved at this tier")
-    assert_eq(aliases.at(0), "a", "and it names the anchor")
-    assert_eq(tags.at(0), "tag:yaml.org,2002:map", "!!map is the resolved tag, not the shorthand")
+    assert_eq(aliases[0], "a", "and it names the anchor")
+    assert_eq(tags[0], "tag:yaml.org,2002:map", "!!map is the resolved tag, not the shorthand")
 
     // Five scalars: three keys and two values, since the third value is an alias rather than one.
     assert_eq(styles.len(), usize(5), "every scalar arrived")
-    assert(styles.at(3) == DoubleQuoted, "and the quoted one says it was quoted")
+    assert(styles[3] == DoubleQuoted, "and the quoted one says it was quoted")
 
 // A scalar may hold a NUL, which is why the shim carries a length beside the pointer rather than
 // handing over a C string. A binding that used `strlen` would truncate here and stay green on every
@@ -325,7 +325,7 @@ a_stream_may_carry_several_documents() =
     val docs = parse_all("--- a\n--- b\n--- c\n").expect("three documents")
 
     assert_eq(docs.len(), usize(3), "three of them")
-    assert_eq(docs.at(2), Str("c"), "in the order they were written")
+    assert_eq(docs[2], Str("c"), "in the order they were written")
 
 // **A program expecting one configuration file hears about the second `---`** rather than silently
 // reading the first, which is the whole reason `parse` and `parse_all` are two functions.
@@ -365,10 +365,10 @@ a_multi_document_manifest_reads() =
         """).expect("two objects")
 
     assert_eq(docs.len(), usize(2), "a service and a deployment")
-    assert_eq(docs.at(0).get("kind").unwrap(), Str("Service"), "the first is the service")
-    assert_eq(docs.at(0).get("spec").unwrap().get("ports").unwrap().at(0).unwrap().get("targetPort").unwrap(),
+    assert_eq(docs[0].get("kind").unwrap(), Str("Service"), "the first is the service")
+    assert_eq(docs[0].get("spec").unwrap().get("ports").unwrap().at(0).unwrap().get("targetPort").unwrap(),
               Int(8080), "and the port is a number four levels down")
-    assert_eq(docs.at(1).get("spec").unwrap().get("replicas").unwrap(), Int(3), "the second wants three")
+    assert_eq(docs[1].get("spec").unwrap().get("replicas").unwrap(), Int(3), "the second wants three")
 
 // **A `<<` merge key is an ordinary key here.** Folding it would make a key the caller can see
 // disappear into the mapping around it, and 1.2 dropped the feature. This test is what pins that
@@ -527,4 +527,4 @@ the_documents_of_a_stream_are_iterable() =
         kinds.push(doc.get("kind").unwrap().as_str().unwrap())
 
     assert_eq(kinds.len(), usize(2), "both documents were walked")
-    assert_eq(kinds.at(1), "b", "in order")
+    assert_eq(kinds[1], "b", "in order")
