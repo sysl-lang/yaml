@@ -194,7 +194,6 @@ impl Eq for Value
                     true
                 _ -> false
     end eq
-end Value
 
 /** An empty sequence, for building one. */
 seq_of(items: []const Value) -> Value
