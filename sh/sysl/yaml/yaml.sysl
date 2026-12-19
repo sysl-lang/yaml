@@ -290,19 +290,19 @@ end parser
 // the same pointer to nobody but the library that wrote it.
 
 /** A C string that is definitely there. */
-private text_at(p: *u8, at: Mark) -> Result[string, Error] =
+private text_at(p: *const u8, at: Mark) -> Result[string, Error] =
     from_cstring(p).map_err((_) -> NotUtf8(at))
 
 /** A C string that may be null, which is how libyaml says "no anchor" and "no tag". */
-private maybe_text(p: *u8, at: Mark) -> Result[Option[string], Error] =
+private maybe_text(p: *const u8, at: Mark) -> Result[Option[string], Error] =
     if p == null then Ok(None) else Ok(Some(text_at(p, at)?))
 
 /** A scalar's bytes, which carry their own length: a YAML scalar may contain a NUL. */
-private bytes_at(p: *u8, n: usize, at: Mark) -> Result[string, Error] =
+private bytes_at(p: *const u8, n: usize, at: Mark) -> Result[string, Error] =
     if n == 0 then Ok("") else from_utf8(p[0..<n]).map_err((_) -> NotUtf8(at))
 
 /** libyaml's own words, or a stand-in. Used where there is nothing to report the failure of. */
-private message_at(p: *u8, fallback: string) -> string =
+private message_at(p: *const u8, fallback: string) -> string =
     if p == null then fallback else from_cstring(p).unwrap_or(fallback)
 
 private stage_of(code: i32) -> Stage =

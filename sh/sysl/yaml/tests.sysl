@@ -4,6 +4,9 @@ module sh.sysl.yaml
 import sh.sysl.yaml.c
 import sysl.buf.{Buf, buf}
 import sysl.math.Float
+import sysl.raw.ptr_cast
+import sysl.slices.as_ptr
+import sysl.text.from_cstring
 
 // What this binding claims, run by `sysl test .`.
 //
@@ -528,3 +531,29 @@ the_documents_of_a_stream_are_iterable() =
 
     assert_eq(kinds.len(), usize(2), "both documents were walked")
     assert_eq(kinds[1], "b", "in order")
+
+// The shim's C declares `const unsigned char *` for an event's text and `const char *` for the
+// problem and the context, so the raw layer says `*const u8` and each reads through `from_cstring`.
+@test
+the_raw_strings_are_const() =
+    val doc = "&a key: value\nbad: [unclosed"
+    var storage = [u64(0); c.READER_WORDS]
+    val r: *c.Reader = ptr_cast(&storage[0])
+    assert(c.reader_init(r, as_ptr(doc.bytes), doc.len) != 0)
+
+    var e = c.Event(0, 0, 0, 0, null, null, null, 0, 0, 0, 0, 0)
+    var seen_anchor = false
+    var failed = false
+    loop
+        if c.reader_next(r, &e) == 0 then
+            failed = true
+            break
+        if e.anchor != null then
+            val anchor: *const u8 = e.anchor
+            assert_eq(from_cstring(anchor).unwrap(), "a")
+            seen_anchor = true
+
+    val problem: *const u8 = c.reader_problem(r)
+    assert(failed && seen_anchor)
+    assert(from_cstring(problem).unwrap().len > 0)
+    c.reader_done(r)

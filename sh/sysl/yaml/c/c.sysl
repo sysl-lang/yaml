@@ -53,9 +53,9 @@ struct Event
     style: i32
     implicit: i32
     quoted_implicit: i32
-    anchor: *u8
-    tag: *u8
-    value: *u8
+    anchor: *const u8
+    tag: *const u8
+    value: *const u8
     length: usize
     start_line: usize
     start_column: usize
@@ -134,7 +134,7 @@ extern "sysl_yaml_reader_done" reader_done(r: *Reader)
 extern "sysl_yaml_reader_error" reader_error(r: *const Reader) -> i32
 
 // libyaml's own words, in static storage of its own, or null.
-extern "sysl_yaml_reader_problem" reader_problem(r: *const Reader) -> *u8
+extern "sysl_yaml_reader_problem" reader_problem(r: *const Reader) -> *const u8
 
 extern "sysl_yaml_reader_problem_line" reader_problem_line(r: *const Reader) -> usize
 extern "sysl_yaml_reader_problem_column" reader_problem_column(r: *const Reader) -> usize
@@ -142,6 +142,6 @@ extern "sysl_yaml_reader_problem_offset" reader_problem_offset(r: *const Reader)
 
 // What was being parsed when it failed — "while parsing a block mapping" — or null, and where that
 // began. It is the half of a YAML diagnostic that says where to look, as against what is wrong.
-extern "sysl_yaml_reader_context" reader_context(r: *const Reader) -> *u8
+extern "sysl_yaml_reader_context" reader_context(r: *const Reader) -> *const u8
 extern "sysl_yaml_reader_context_line" reader_context_line(r: *const Reader) -> usize
 extern "sysl_yaml_reader_context_column" reader_context_column(r: *const Reader) -> usize

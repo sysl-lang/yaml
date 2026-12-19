@@ -14,7 +14,7 @@ parse(text) match
 
 ```
 dependencies {
-  yaml { git = "github.com/sysl-lang/yaml", version = "0.1.1" }
+  yaml { git = "github.com/sysl-lang/yaml", version = "0.1.6" }
 }
 ```
 
