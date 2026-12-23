@@ -1,0 +1,122 @@
+module sh.sysl.yaml
+
+import sh.sysl.parsing.{Diagnostic, Source, Span, error, point}
+import sysl.buf.{Buf, buf}
+import sysl.text.from_utf8
+
+// A document with its positions: the same values `parse` answers, in a tree beside them that says where
+// each key and each value was written.
+//
+// **The tree is beside `Value` and not in it** because most values have no position: a program builds
+// them too, and a `match` over a document should not have to step round a span it does not want.
+// `Node.value` is an ordinary `Value`, so any part of a located document can be handed to code that
+// knows nothing about positions. `sysl-lang/toml` has the same tree under the same names.
+
+/** A value, and where the document wrote it.
+ *
+ * **`span` counts bytes of the `Source`**, and covers the node as it was written:
+ *
+ *   - a scalar, its quotes included, and a block scalar from its `|` or `>` to the end of its last line
+ *     with something on it;
+ *   - a flow collection, from its opening bracket to its closing one;
+ *   - a block collection, from its first key or its first `-` to the end of its last value;
+ *   - an alias, the `*name` itself, while what is inside it keeps the spans of the anchored text;
+ *   - a null that was not written (`a:`), an empty span where it would have been.
+ *
+ * An anchor and a tag are part of the node they are on, so a span that has them starts at the first.
+ * No span has the blanks or the comment around its node.
+ */
+struct Node
+    value: Value
+    span: Span
+
+    /** A scalar's text, before the schema gave it a type: `True`, `~`, `0x1F`, and what is inside the
+     * quotes of a quoted one. `None` for a sequence and for a mapping.
+     */
+    text: Option[string]
+
+    /** One for each entry, in order; empty unless `value` is a mapping. */
+    fields: Buf[Field]
+
+    /** One for each element, in order; empty unless `value` is a sequence. */
+    items: Buf[Node]
+
+    /** The value written under a string key, found as `Value.get` finds it. */
+    get(self, key: string) -> Option[Node] = self.field(key).map((f) -> f.node)
+
+    /** The entry written under a string key, for the key's own span. */
+    field(self, key: string) -> Option[Field]
+        for i in 0..<self.fields.len()
+            val f = self.fields[i]
+
+            if f.key.value == Str(key) then return Some(f)
+
+        None
+    end field
+
+    /** The element at a position, for a sequence. */
+    at(self, i: usize) -> Option[Node] = if i < self.items.len() then Some(self.items[i]) else None
+end Node
+
+/** One entry of a mapping, with the key and the value each knowing where it was written. */
+struct Field
+    key: Node
+    node: Node
+
+/** The one document a source carries, with its positions, under the default limits. It accepts and
+ * refuses what `parse` does.
+ */
+parse_located(src: Source) -> Result[Node, Diagnostic] = parse_located_with(src, default_limits())
+
+/** The same, under limits of the caller's choosing. */
+parse_located_with(src: Source, limits: Limits) -> Result[Node, Diagnostic]
+    val docs = parse_all_located_with(src, limits)?
+
+    if docs.len() == 0 then
+        Ok(Node(Null, point(0), None, buf(), buf()))
+    elif docs.len() == 1 then
+        Ok(docs[0])
+    else
+        Err(error(docs[1].span, describe(NotOneDocument(docs.len()))))
+end parse_located_with
+
+/** Every document in a source, in order, with their positions, under the default limits. */
+parse_all_located(src: Source) -> Result[Buf[Node], Diagnostic] = parse_all_located_with(src, default_limits())
+
+/** The same, under limits of the caller's choosing. */
+parse_all_located_with(src: Source, limits: Limits) -> Result[Buf[Node], Diagnostic]
+    val text = from_utf8(src.bytes) match
+        Ok(t) -> t
+        Err(e) -> return Err(error(Span(e.offset, e.offset + 1), "the document is not UTF-8 text"))
+
+    load(text, limits, true).map_err((f) -> diagnostic_of(src, f))
+end parse_all_located_with
+
+/** A failure as a diagnostic that points at what is wrong. */
+private diagnostic_of(src: Source, f: Fault) -> Diagnostic = f.error match
+    Syntax(problem, at, context, context_at, _) -> context match
+        // Something left open is noticed only at the end of the text, where there is nothing to see.
+        // Where it was opened is what a reader has to find.
+        Some(c) -> error(point(if is_end(src, at.offset) then context_at.offset else at.offset), s"$problem $c")
+        None -> error(point(at.offset), problem)
+
+    NotUtf8(at) -> error(point(at.offset), "a scalar that is not UTF-8 text")
+
+    UnknownAlias(name, _) ->
+        error(f.span, s"the alias '*$name' names an anchor that has not been defined")
+
+    DuplicateKey(key, first, _) ->
+        error(f.span, s"the key '$key' is already in this mapping")
+            .with_note(s"it was first written on line ${src.locate(first.offset).line}")
+
+    _ -> error(f.span, describe(f.error))
+
+/** Whether nothing but blanks and line breaks follows. */
+private is_end(src: Source, offset: usize) -> bool
+    for i in offset..<src.bytes.len
+        val b = src.bytes[i]
+
+        if b != u8(' ') && b != u8('\t') && b != u8('\r') && b != u8('\n') then return false
+
+    true
+end is_end

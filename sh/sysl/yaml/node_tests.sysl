@@ -1,0 +1,273 @@
+module sh.sysl.yaml
+@tests
+
+import sh.sysl.parsing.{Source, Span, point, source, source_of, sub_source}
+import sysl.text.{Search, from_utf8}
+
+// Where `parse_located` says each node was written. Nearly every check here is of the text a span
+// covers, since that is what a wrong offset changes.
+
+private located(text: string) -> Node = parse_located(source_of("t.yaml", text)).expect("a document")
+
+/** The text of `text` that a node covers. */
+private covers(text: string, n: Node) -> string = text[n.span.start..<n.span.end]
+
+@test
+a_scalar_covers_its_own_text() =
+    val t = "title: My page  # a comment\nquoted: \"a \\\" b\"\nsingle: 'it''s'\nversion: 1.10\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.get("title").unwrap()), "My page")
+    assert_eq(covers(t, doc.get("quoted").unwrap()), "\"a \\\" b\"")
+    assert_eq(covers(t, doc.get("single").unwrap()), "'it''s'")
+    assert_eq(covers(t, doc.get("version").unwrap()), "1.10")
+
+@test
+a_key_covers_its_own_text() =
+    val t = "plain: 1\n\"quoted\"  : 2\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.field("plain").unwrap().key), "plain")
+    assert_eq(covers(t, doc.field("quoted").unwrap().key), "\"quoted\"")
+
+@test
+a_plain_scalar_of_two_lines_ends_with_its_last_word() =
+    val t = "a: one\n  two  \n\nb: 1\n"
+
+    assert_eq(covers(t, located(t).get("a").unwrap()), "one\n  two")
+
+@test
+a_block_scalar_ends_with_its_last_written_line() =
+    val t = "a: |\n  one\n  two\n\n\n# comment\nb: >-\n  three\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.get("a").unwrap()), "|\n  one\n  two")
+    assert_eq(covers(t, doc.get("b").unwrap()), ">-\n  three")
+
+@test
+a_flow_collection_covers_its_brackets() =
+    val t = "a: [1, {b: 2} ]  \nc: {d: [ ]}\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.get("a").unwrap()), "[1, {b: 2} ]")
+    assert_eq(covers(t, doc.get("a").unwrap().at(1).unwrap()), "{b: 2}")
+    assert_eq(covers(t, doc.get("c").unwrap().get("d").unwrap()), "[ ]")
+
+@test
+a_block_collection_ends_with_its_last_value() =
+    val t = "a:\n  - 1\n  - x: 2\n    y: 3\n\n# comment\nb:\n- p\n- q\n\nc: 4\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.get("a").unwrap()), "- 1\n  - x: 2\n    y: 3")
+    assert_eq(covers(t, doc.get("a").unwrap().at(1).unwrap()), "x: 2\n    y: 3")
+    assert_eq(covers(t, doc.get("b").unwrap()), "- p\n- q", "a sequence at its key's own indent")
+    assert_eq(covers(t, doc), "a:\n  - 1\n  - x: 2\n    y: 3\n\n# comment\nb:\n- p\n- q\n\nc: 4", "and the root")
+
+@test
+a_pair_in_a_flow_sequence_has_no_brackets() =
+    val t = "[a: b , c]"
+
+    assert_eq(covers(t, located(t).at(0).unwrap()), "a: b")
+
+@test
+a_collection_that_ends_in_a_null_ends_where_the_null_is() =
+    val t = "a:\n  b: 1\n  c:\n\nd: 2\n"
+
+    assert_eq(covers(t, located(t).get("a").unwrap()), "b: 1\n  c:")
+
+// The place a value should have been is where a message that one is missing has to point.
+@test
+a_value_that_was_not_written_is_an_empty_span() =
+    val t = "a:\nb: # none\n\nc: 1\n"
+    val doc = located(t)
+
+    assert_eq(doc.get("a").unwrap().value, Null)
+    assert_eq(doc.get("a").unwrap().span, point(2), "after the colon")
+    assert_eq(doc.get("b").unwrap().span, point(5), "and not after the comment")
+    assert_eq(located("- \n- 1\n").at(0).unwrap().span, point(1), "after the dash")
+    assert_eq(located("{a: , b}").get("a").unwrap().span, point(3), "in a flow mapping")
+    assert_eq(located("{a , b}").get("a").unwrap().span, point(2), "with no colon, after the key")
+    assert_eq(located("? a\n# c:\n? b\n").get("a").unwrap().span, point(3), "nor after a colon in a comment")
+    assert_eq(located("? a # c:\n:\nb: 1\n").get("a").unwrap().span, point(10), "a comment may come before the colon")
+
+@test
+a_written_null_has_its_text() =
+    val t = "a: ~\n"
+
+    assert_eq(covers(t, located(t).get("a").unwrap()), "~")
+
+@test
+an_empty_document_is_somewhere() =
+    assert_eq(located("").span, point(0))
+    assert_eq(located("# comment\n").value, Null)
+    assert_eq(located("---\n\n").span, point(3), "after the marker")
+
+// libyaml counts characters and a span counts bytes.
+@test
+a_span_counts_bytes() =
+    val t = "é: \"日本\"\nb: 🙂 # ü\nc: 1.10\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.field("é").unwrap().key), "é")
+    assert_eq(covers(t, doc.get("é").unwrap()), "\"日本\"")
+    assert_eq(covers(t, doc.get("b").unwrap()), "🙂")
+    assert_eq(covers(t, doc.get("c").unwrap()), "1.10")
+
+@test
+a_byte_order_mark_is_counted() =
+    val t = "\u{FEFF}a: 1\nb: 2\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.field("a").unwrap().key), "a")
+    assert_eq(covers(t, doc.get("b").unwrap()), "2")
+
+@test
+a_carriage_return_is_no_part_of_a_span() =
+    val t = "a: x\r\nb: |\r\n  y\r\nc:\r\nd: 1\r\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.get("a").unwrap()), "x")
+    assert_eq(covers(t, doc.get("b").unwrap()), "|\r\n  y")
+    assert_eq(covers(t, doc.get("d").unwrap()), "1")
+
+@test
+an_alias_is_where_the_alias_is() =
+    val t = "a: &x {k: 1}\nb: *x\n"
+    val doc = located(t)
+
+    assert_eq(covers(t, doc.get("a").unwrap()), "&x {k: 1}", "an anchor is part of its node")
+    assert_eq(covers(t, doc.get("b").unwrap()), "*x")
+    assert_eq(doc.get("b").unwrap().get("k").unwrap().span, doc.get("a").unwrap().get("k").unwrap().span,
+              "what is inside was written once")
+
+@test
+a_tag_is_part_of_its_node() =
+    val t = "a: !!str 5\n"
+
+    assert_eq(covers(t, located(t).get("a").unwrap()), "!!str 5")
+
+@test
+a_node_has_its_scalar_text() =
+    val doc = located("a: True\nb: \"x\\ty\"\nc: ~\nd: []\n")
+
+    assert_eq(doc.get("a").unwrap().text.unwrap(), "True")
+    assert_eq(doc.get("b").unwrap().text.unwrap(), "x\ty", "inside the quotes")
+    assert_eq(doc.get("c").unwrap().text.unwrap(), "~")
+    assert(doc.get("d").unwrap().text.is_none(), "a sequence has none")
+
+@test
+reaching_for_what_is_not_there_answers_none() =
+    val doc = located("a: [1]\n7: b\n")
+
+    assert(doc.get("b").is_none())
+    assert(doc.get("7").is_none(), "a number is not a string key, as in Value.get")
+    assert(doc.field("b").is_none())
+    assert(doc.at(0).is_none(), "a mapping has no element")
+    assert(doc.get("a").unwrap().at(1).is_none())
+    assert(doc.get("a").unwrap().get("x").is_none())
+    assert_eq(doc.fields[1].key.value, int_of(7), "the fields hold it")
+
+// The two trees are one reader's.
+@test
+the_value_of_a_node_is_what_parse_answers() =
+    val t = "a: [1, {b: ~}, &x 1.10]\n? [k]\n: *x\nc: |\n  text\n"
+    val doc = located(t)
+
+    assert_eq(doc.value, parse(t).expect("a document"))
+    assert_eq(doc.get("a").unwrap().value, doc.value.get("a").unwrap())
+    assert_eq(doc.fields.len(), doc.value.len())
+
+@test
+every_document_of_a_stream_is_located() =
+    val t = "a: 1\n---\nb: 2\n"
+    val docs = parse_all_located(source_of("t", t)).expect("two documents")
+
+    assert_eq(docs.len(), 2)
+    assert_eq(covers(t, docs[1]), "b: 2")
+
+// Front matter is a part of a file, and `sub_source` blanks the rest without moving it.
+@test
+part_of_a_file_is_located_in_the_file() =
+    val t = "---\ntitle: 1.10\n---\n# Body: x\n"
+    val src = source_of("page.md", t)
+    val doc = parse_located(sub_source(src, Span(4, 16))).expect("the front matter")
+
+    assert_eq(covers(t, doc.get("title").unwrap()), "1.10")
+    assert_eq(src.locate(doc.get("title").unwrap().span.start).line, 2)
+
+// -- What a refusal points at --------------------------------------------------------------------------
+
+private wrong(text: string) -> (string, string)
+    val d = parse_located(source_of("t.yaml", text)).expect_err("a mistake")
+
+    (text[d.span.start..<d.span.end], d.message)
+
+@test
+a_repeated_key_is_underlined_where_it_is_repeated() =
+    val t = "a: 1\nb: 2\n\"a\": 3\n"
+    val d = parse_located(source_of("t.yaml", t)).expect_err("a repeat")
+
+    assert_eq(d.span, Span(10, 13))
+    assert_eq(d.message, "the key 'a' is already in this mapping")
+    assert_eq(d.note, "it was first written on line 1")
+
+@test
+an_unknown_alias_is_underlined() =
+    assert_eq(wrong("a: *nope\n"), ("*nope", "the alias '*nope' names an anchor that has not been defined"))
+
+@test
+a_second_document_is_pointed_at() =
+    assert_eq(wrong("a\n--- \nb\n").0, "b")
+
+@test
+a_budget_is_refused_where_it_ran_out() =
+    val src = source_of("t", "[a, b, c]")
+
+    assert_eq(parse_located_with(src, Limits(3, 10)).expect_err("four nodes").span, Span(7, 8))
+    assert_eq(parse_located_with(source_of("t", "[a, [b]]"), Limits(10, 2)).expect_err("three deep").span, Span(5, 6))
+
+@test
+a_syntax_error_points_at_the_mistake() =
+    val t = "é: 1\nb: [1, 2\nc: 3\n"
+    val src = source_of("t", t)
+    val d = parse_located(src).expect_err("an unclosed sequence")
+
+    assert_eq(src.locate(d.span.start).line, 3)
+    assert(d.message.contains("flow sequence"), d.message)
+
+@test
+something_left_open_is_pointed_at_where_it_was_opened() =
+    assert_eq(parse_located(source_of("t", "a: 1\nb: \"abc\n\n")).expect_err("an open quote").span, point(8))
+
+@test
+text_that_is_not_utf8_is_refused_where_it_stops_being() =
+    val d = parse_located(source("t", [u8('a'), u8(':'), u8(' '), 0xFF][..])).expect_err("not UTF-8")
+
+    assert_eq(d.span, Span(3, 4))
+
+// libyaml names a byte and no line for a character it does not allow.
+@test
+a_control_character_is_refused_on_its_own_line() =
+    val e = parse("é: 1\r\nb: \u{1}\n").expect_err("a control character")
+
+    e match
+        Syntax(_, at, _, _, stage) ->
+            assert(stage == Reader)
+            assert_eq((at.line, at.column, at.offset), (1, 3, 10))
+        _ -> assert(false, describe(e))
+
+// The event tier has the same offsets.
+@test
+a_mark_has_the_byte_as_well_as_the_line() =
+    val p = parser("é: ü\nb: 1\n").expect("a parser")
+    var last = Mark(0, 0, 0)
+
+    loop
+        val l = p.next().expect("an event")
+
+        l.event match
+            StreamEnd -> break
+            Scalar(value, _, _, _, _, _) -> if value == "1" then last = l.start
+            _ -> ()
+
+    assert_eq((last.line, last.column, last.offset), (1, 3, 10))

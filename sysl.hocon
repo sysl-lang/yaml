@@ -8,14 +8,14 @@
 // This is the block a consumer writes to reach it:
 //
 //     dependencies {
-//       yaml { git = "github.com/sysl-lang/yaml", version = "0.1.6" }
+//       yaml { git = "github.com/sysl-lang/yaml", version = "0.2.0" }
 //     }
 //
 // The coordinate names the package, `yaml`; the module a program imports is `sh.sysl.yaml`.
 
 package {
   name    = "yaml"
-  version = "0.1.6"
+  version = "0.2.0"
 
   // The oldest compiler this was written and tested against, rather than a bisected minimum. `c
   // const` over `sizeof`, `opaque struct`, `@link` and `@include` are all much older than this.
@@ -25,6 +25,12 @@ package {
   // older compiler refuses this manifest outright. From 0.1.6 the floor is 0.22.0, where the externs'
   // `*const` parameters and returns are what the shim's C declares.
   sysl = "0.22.0"
+}
+
+// The `Source`, `Span` and `Diagnostic` of `parse_located`, which are the ones every reader in the org
+// answers with: a program checking front matter in two formats reports a mistake in one way.
+dependencies {
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.6" }
 }
 
 // **`heap`, because a document's size is not known until it has been read.** A mapping is a

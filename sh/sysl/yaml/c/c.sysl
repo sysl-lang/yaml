@@ -61,6 +61,8 @@ struct Event
     start_column: usize
     end_line: usize
     end_column: usize
+    start_index: usize
+    end_index: usize
 
 // ## The enumerations
 //
@@ -138,6 +140,10 @@ extern "sysl_yaml_reader_problem" reader_problem(r: *const Reader) -> *const u8
 
 extern "sysl_yaml_reader_problem_line" reader_problem_line(r: *const Reader) -> usize
 extern "sysl_yaml_reader_problem_column" reader_problem_column(r: *const Reader) -> usize
+extern "sysl_yaml_reader_problem_index" reader_problem_index(r: *const Reader) -> usize
+
+// The byte a `READER_ERROR` is at. That stage fails before there are characters to count, so it leaves
+// the mark above at zero.
 extern "sysl_yaml_reader_problem_offset" reader_problem_offset(r: *const Reader) -> usize
 
 // What was being parsed when it failed — "while parsing a block mapping" — or null, and where that
@@ -145,3 +151,4 @@ extern "sysl_yaml_reader_problem_offset" reader_problem_offset(r: *const Reader)
 extern "sysl_yaml_reader_context" reader_context(r: *const Reader) -> *const u8
 extern "sysl_yaml_reader_context_line" reader_context_line(r: *const Reader) -> usize
 extern "sysl_yaml_reader_context_column" reader_context_column(r: *const Reader) -> usize
+extern "sysl_yaml_reader_context_index" reader_context_index(r: *const Reader) -> usize

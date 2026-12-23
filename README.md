@@ -14,7 +14,7 @@ parse(text) match
 
 ```
 dependencies {
-  yaml { git = "github.com/sysl-lang/yaml", version = "0.1.6" }
+  yaml { git = "github.com/sysl-lang/yaml", version = "0.2.0" }
 }
 ```
 
@@ -61,18 +61,90 @@ configuration file should not have to learn a third idiom because it arrived in 
 enum Value
     Null
     Bool(b: bool)
-    Int(n: long)
-    Real(x: real)
+    Int(n: long, text: string)
+    Big(digits: string, text: string)
+    Real(x: real, text: string)
     Str(s: string)
     Seq(items: Buf[Value])
     Map(entries: Buf[Entry])
+
+struct Entry
+    key: Value
+    value: Value
+    name: Option[string]
 ```
 
 **A mapping's key is a `Value`, not a `string`**, which is where this differs from JSON: `? [a, b]`
 is a legal key and so is `1`. `get` takes a `string` because that is what a caller almost always has;
 `entry(i)` is how the others are reached, and how a mapping is walked in the order it was written.
 
-## Three decisions, each of which another YAML reader makes differently
+## Numbers, and the text they were written as
+
+A number has the type and the value the core schema gives it, and beside them **the text the document
+has**. `version: 1.10` is the real 1.1, and the version is `1.10`:
+
+```sysl
+val version = doc.get("version").unwrap()
+
+version.as_real()        // Some(1.1)
+version.number_text()    // Some("1.10")
+```
+
+- `Int` is a whole number a `long` holds, and `Big` is one past that, with its value in decimal in
+  `digits` whatever base it was written in. That is `sysl-lang/json`'s split. `Real` is a `real`, since
+  that is what the schema's float is, infinity and not-a-number included; an exact decimal is made from
+  the text.
+- **The text takes no part in `==`**: `12` and `0xC` are equal, and so are `1.1` and `1.10`. `1` and `1.0`
+  are not, because their types differ.
+- A value prints with its text, so nothing it was read from is rewritten.
+- `int_of(5)` and `real_of(0.5)` make a number a program has computed.
+
+**`Entry.name` is the key as a string**, exactly as the document has it: `007`, `1.10`, `True` and `~`,
+where `key` is the number, the boolean or the null. It is `None` for a key that is a sequence or a
+mapping. A program that treats every key as text wants this and not a rendering of `key`. Two different
+keys can have one name — a document may hold both `1` and `"1"` — so such a program checks for that.
+
+## Where a value was written
+
+`parse_located` reads the same document into a tree of `Node`s, each with the span of source it was
+written in, so a program can point at a value that is well-formed YAML and still wrong:
+
+```sysl
+import sh.sysl.parsing.{error, source_of}
+import sh.sysl.yaml.{parse_located, Str}
+
+val src = source_of("page.md", text)
+val doc = parse_located(src)?
+val title = doc.get("title").unwrap()
+
+title.value match
+    Str(s) -> println(s)
+    _ -> println(error(title.span, "'title' must be a string").render(src))
+```
+
+`Node.value` is the ordinary `Value`, `fields` and `items` are its children, and `get`, `at` and `field`
+reach into them; `field("title").unwrap().key.span` is where the key is. `Node.text` is a scalar's text
+before the schema gave it a type. The shape is `sysl-lang/toml`'s, and `Source`, `Span` and `Diagnostic`
+are `sysl-lang/parsing`'s. `parse_all_located` reads a stream of documents, and each has a `_with` form that takes
+`Limits`.
+
+A span counts **bytes** of the source and covers:
+
+- a scalar's own text, quotes included, with no blank or comment beside it; a block scalar runs from its
+  `|` to its last line with something on it;
+- a flow collection from bracket to bracket, and a block collection from its first key or `-` to the end
+  of its last value — the root is one of these, rather than the whole file;
+- an anchor and a tag with the node they are on;
+- an alias's `*name`, while what is inside it keeps the spans of the anchored text;
+- for a value that was not written (`a:`), nothing, at the place it would have been.
+
+Front matter is part of a larger file: `parse_located(sub_source(src, span))` reads that part and its
+spans are the file's.
+
+`parse` builds none of this and its errors are an `Error`, which `parse_located` turns into a
+`Diagnostic`. The two accept the same documents.
+
+## Four decisions, each of which another YAML reader makes differently
 
 **A plain scalar resolves by the YAML 1.2 core schema.** `true` and `false` are booleans; **`yes`,
 `no`, `on` and `off` are strings**. A 1.1 tool disagrees, and this is the difference most likely to
@@ -99,7 +171,23 @@ graph.
 
 **A `<<` merge key is an ordinary key.** It is a YAML 1.1 extension that 1.2 dropped, and folding it
 would make a key the caller can see disappear into the mapping around it. `get("<<")` answers
-whatever the document wrote there.
+whatever the document wrote there. So a key beside a `<<` and the same key inside what it names are not
+a repeat, and two `<<` in one mapping are.
+
+**A key written twice in one mapping is an error**, as the specification has it and libyaml does not:
+`DuplicateKey` has the key and the place of both. Two keys are the same when YAML says the nodes are
+equal, which is the type and the value and not the spelling:
+
+| one key | two keys |
+|---|---|
+| `a` and `"a"` | `a` and `A` |
+| `1`, `+1`, `007` with `7`, `1` with `0x1` | `1` and `"1"`; `1` and `1.0` |
+| `1.1` and `1.10`; `.nan` and `.NaN` | `true` and `"true"` |
+| `~` and `null` | `~` and `""` |
+| `{a: 1, b: 2}` and `{b: 2, a: 1}` | `[a, b]` and `[b, a]` |
+
+A tag this package does not know is dropped from the value, so `!x a` and `a` are one key here though the
+specification has them as two.
 
 ## The event tier
 
@@ -119,7 +207,8 @@ loop
         _ -> ()
 ```
 
-Every event carries the span it came from, and a scalar carries its anchor, its tag and the style it
+Every event carries the span it came from — two `Mark`s, each with a line, a column in characters and a
+byte `offset`, all from zero, and as libyaml places them — and a scalar carries its anchor, its tag and the style it
 was written in. Nothing has been resolved at this tier: `Alias` is a name, and a scalar is its text.
 
 ## Several documents in one stream
@@ -152,8 +241,13 @@ What that file checks is not "does libyaml agree with the suite", which is a fac
 is that *this binding reproduces libyaml exactly*, re-implementing the suite's own event notation
 over `Parser` — which is what exercises every field of every event.
 
-Beside it are 35 tests of everything the corpus cannot see: the schema, the anchors, the budgets, the
-destructor, and the layout the C and the sysl have to agree about.
+The same corpus checks the positions: every document in it that libyaml reads is read into both trees, which
+must agree, and every span must be inside its parent's, after the one before it, and free of blanks at
+its ends.
+
+Beside it are 97 tests of everything the corpus cannot see: the schema, the text of numbers and keys,
+repeated keys, what each span covers, the anchors, the budgets, the destructor, and the layout the C and
+the sysl have to agree about.
 
 ## The C
 

@@ -141,16 +141,16 @@ a_plain_scalar_resolves_by_the_core_schema() =
     assert_eq(v.get("truth").unwrap(), Bool(true), "true is a boolean")
     assert_eq(v.get("untruth").unwrap(), Bool(false), "and False is one, capitalised or not")
 
-    assert_eq(v.get("count").unwrap(), Int(42), "a run of digits is an integer")
-    assert_eq(v.get("signed").unwrap(), Int(-17), "with a sign if it has one")
-    assert_eq(v.get("octal").unwrap(), Int(12), "0o14 is twelve")
-    assert_eq(v.get("hex").unwrap(), Int(12), "0xC is twelve")
-    assert_eq(v.get("big").unwrap(), Int(9007199254740993), "an integer past 2^53 keeps every digit")
+    assert_eq(v.get("count").unwrap(), int_of(42), "a run of digits is an integer")
+    assert_eq(v.get("signed").unwrap(), int_of(-17), "with a sign if it has one")
+    assert_eq(v.get("octal").unwrap(), int_of(12), "0o14 is twelve")
+    assert_eq(v.get("hex").unwrap(), int_of(12), "0xC is twelve")
+    assert_eq(v.get("big").unwrap(), int_of(9007199254740993), "an integer past 2^53 keeps every digit")
 
-    assert_eq(v.get("ratio").unwrap(), Real(0.5), "a fraction is a real")
-    assert_eq(v.get("exponent").unwrap(), Real(1000.0), "so is a number with an exponent")
-    assert_eq(v.get("leading_dot").unwrap(), Real(0.5), ".5 is a real")
-    assert_eq(v.get("trailing_dot").unwrap(), Real(5.0), "and 5. is one")
+    assert_eq(v.get("ratio").unwrap(), real_of(0.5), "a fraction is a real")
+    assert_eq(v.get("exponent").unwrap(), real_of(1000.0), "so is a number with an exponent")
+    assert_eq(v.get("leading_dot").unwrap(), real_of(0.5), ".5 is a real")
+    assert_eq(v.get("trailing_dot").unwrap(), real_of(5.0), "and 5. is one")
 
     assert_eq(v.get("version").unwrap(), Str("1.2.3"), "two dots is not a number")
     assert_eq(v.get("empty_string").unwrap(), Str(""), "an empty quoted scalar is the empty string")
@@ -183,8 +183,8 @@ an_explicit_tag_decides_the_type() =
         """).expect("a document")
 
     assert_eq(v.get("digits").unwrap(), Str("123"), "!!str keeps the text")
-    assert_eq(v.get("number").unwrap(), Int(7), "!!int reads a quoted scalar as a number")
-    assert_eq(v.get("floating").unwrap(), Real(2.5), "!!float likewise")
+    assert_eq(v.get("number").unwrap(), int_of(7), "!!int reads a quoted scalar as a number")
+    assert_eq(v.get("floating").unwrap(), real_of(2.5), "!!float likewise")
     assert_eq(v.get("flag").unwrap(), Bool(true), "and !!bool")
     assert_eq(v.get("nothing").unwrap(), Null, "!!null is null whatever was written")
 
@@ -210,7 +210,7 @@ a_key_may_be_a_sequence_or_a_number() =
 
     assert_eq(v.entry(0).unwrap().key, seq_of([Str("a"), Str("b")]), "a sequence is a key")
     assert_eq(v.entry(0).unwrap().value, Str("pair"), "and it has its value")
-    assert_eq(v.entry(1).unwrap().key, Int(1), "an unquoted 1 is an integer key, not a string one")
+    assert_eq(v.entry(1).unwrap().key, int_of(1), "an unquoted 1 is an integer key, not a string one")
     assert(v.get("1").is_none(), "so looking it up by the string 1 finds nothing")
 
 @test
@@ -224,7 +224,7 @@ nested_collections_read_into_nested_values() =
             enabled: true
         """).expect("a document")
 
-    assert_eq(v.get("server").unwrap().get("ports").unwrap().at(1).unwrap(), Int(443), "the second port")
+    assert_eq(v.get("server").unwrap().get("ports").unwrap().at(1).unwrap(), int_of(443), "the second port")
     assert_eq(v.get("server").unwrap().get("tls").unwrap().get("enabled").unwrap(), Bool(true), "and the flag under it")
 
 @test
@@ -246,7 +246,7 @@ an_alias_reads_as_what_its_anchor_named() =
         """).expect("a document")
 
     assert_eq(v.get("staging").unwrap(), v.get("defaults").unwrap(), "the alias is the anchored value")
-    assert_eq(v.get("staging").unwrap().get("retries").unwrap(), Int(3), "and it is a mapping, not a name")
+    assert_eq(v.get("staging").unwrap().get("retries").unwrap(), int_of(3), "and it is a mapping, not a name")
 
 // **The nearest binding wins**, because a document may reuse an anchor name and an alias means the
 // most recent one.
@@ -254,7 +254,7 @@ an_alias_reads_as_what_its_anchor_named() =
 an_anchor_may_be_reused_and_the_nearest_one_wins() =
     val v = parse("a: &x 1\nb: &x 2\nc: *x\n").expect("a document")
 
-    assert_eq(v.get("c").unwrap(), Int(2), "the second &x is what *x means")
+    assert_eq(v.get("c").unwrap(), int_of(2), "the second &x is what *x means")
 
 // An anchor does not reach across a `---`, which is what the spec says and what the loader's
 // per-document reset is for.
@@ -370,8 +370,8 @@ a_multi_document_manifest_reads() =
     assert_eq(docs.len(), usize(2), "a service and a deployment")
     assert_eq(docs[0].get("kind").unwrap(), Str("Service"), "the first is the service")
     assert_eq(docs[0].get("spec").unwrap().get("ports").unwrap().at(0).unwrap().get("targetPort").unwrap(),
-              Int(8080), "and the port is a number four levels down")
-    assert_eq(docs[1].get("spec").unwrap().get("replicas").unwrap(), Int(3), "the second wants three")
+              int_of(8080), "and the port is a number four levels down")
+    assert_eq(docs[1].get("spec").unwrap().get("replicas").unwrap(), int_of(3), "the second wants three")
 
 // **A `<<` merge key is an ordinary key here.** Folding it would make a key the caller can see
 // disappear into the mapping around it, and 1.2 dropped the feature. This test is what pins that
@@ -391,7 +391,7 @@ a_merge_key_is_not_folded() =
     assert_eq(derived.len(), usize(2), "two entries: the merge key and c")
     assert(derived.has("<<"), "the merge key is there to be seen")
     assert(derived.get("a").is_none(), "and a has not been folded in")
-    assert_eq(derived.get("<<").unwrap().get("a").unwrap(), Int(1), "what it names is reachable")
+    assert_eq(derived.get("<<").unwrap().get("a").unwrap(), int_of(1), "what it names is reachable")
 
 // -- Block scalars, which are why anybody uses YAML for a script ---------------------------------------
 
@@ -541,7 +541,7 @@ the_raw_strings_are_const() =
     val r: *c.Reader = ptr_cast(&storage[0])
     assert(c.reader_init(r, as_ptr(doc.bytes), doc.len) != 0)
 
-    var e = c.Event(0, 0, 0, 0, null, null, null, 0, 0, 0, 0, 0)
+    var e = c.Event(0, 0, 0, 0, null, null, null, 0, 0, 0, 0, 0, 0, 0)
     var seen_anchor = false
     var failed = false
     loop

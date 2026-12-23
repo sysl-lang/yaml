@@ -1,0 +1,124 @@
+module sh.sysl.yaml
+@tests
+
+// The text a number was written as, the integers a `long` cannot hold, and the text of a key.
+
+private read(text: string) -> Value = parse(text).expect("a document")
+
+/** The text of the number under `n`. */
+private written(text: string) -> string = read(s"n: $text\n").get("n").unwrap().number_text().unwrap()
+
+@test
+a_number_keeps_the_text_it_was_written_as() =
+    for t in ["1.10", "1.0", "1e3", ".5", "5.", "-0.0", "007", "+7", "0x1F", "0o17", "-17", ".inf", "-.INF", ".NaN"]
+        assert_eq(written(t), t, "the text is the document's")
+
+@test
+the_text_does_not_change_the_number() =
+    assert_eq(read("n: 1.10").get("n").unwrap().as_real().unwrap(), 1.1, "1.10 is still the number 1.1")
+    assert_eq(read("n: 007").get("n").unwrap().as_int().unwrap(), 7, "007 is still seven")
+    assert_eq(read("n: 0o17").get("n").unwrap().as_int().unwrap(), 15, "and 0o17 fifteen")
+    assert_eq(read("n: +7").get("n").unwrap().as_int().unwrap(), 7, "a plus sign is read")
+
+@test
+the_text_is_not_part_of_equality() =
+    assert_eq(read("[1.10, 007, 0xC]"), read("[1.1, 7, 12]"), "the same numbers, written two ways")
+    assert_eq(read("007: a"), read("7: a"), "as keys too")
+    assert(read("1") != read("1.0"), "an integer and a real are still two types")
+
+@test
+a_tagged_number_has_the_text_inside_its_quotes() =
+    val v = read("a: !!int \"007\"\nb: !!float 1\n")
+
+    assert_eq(v.get("a").unwrap().number_text().unwrap(), "007", "the quotes are not part of a number")
+    assert_eq(v.get("b").unwrap().number_text().unwrap(), "1", "a float written without a point")
+    assert_eq(v.get("b").unwrap().as_real().unwrap(), 1.0, "is a float all the same")
+
+@test
+only_a_number_has_number_text() =
+    for t in ["true", "~", "\"1.10\"", "[1]", "{a: 1}", "1.2.3"]
+        assert(read(t).number_text().is_none(), t)
+
+@test
+an_alias_has_the_text_its_anchor_was_written_with() =
+    assert_eq(read("a: &v 1.10\nb: *v\n").get("b").unwrap().number_text().unwrap(), "1.10")
+
+// -- Integers of any size ---------------------------------------------------------------------------
+
+@test
+an_integer_past_a_long_keeps_every_digit() =
+    val v = read("[9223372036854775807, 9223372036854775808, -9223372036854775808, -9223372036854775809]")
+
+    assert_eq(v.at(0).unwrap(), int_of(9223372036854775807), "the largest long is an Int")
+    assert_eq(v.at(1).unwrap().as_big().unwrap(), "9223372036854775808", "one more is a Big")
+    assert(v.at(2).unwrap().as_int().is_some(), "the smallest long is an Int")
+    assert_eq(v.at(3).unwrap().as_big().unwrap(), "-9223372036854775809", "one less is a Big")
+
+    val big = v.at(1).unwrap()
+
+    assert(big.is_number(), "it is a number")
+    assert(big.as_int().is_none(), "that no long holds")
+    assert_eq(big.as_real().unwrap(), 9223372036854775808.0, "and widens to a real")
+    assert(v.at(0).unwrap().as_big().is_none(), "an Int is not a Big")
+
+@test
+a_big_integer_is_its_value_in_decimal_beside_its_text() =
+    val v = read("[0xFFFFFFFFFFFFFFFF, 0o7777777777777777777777, 018446744073709551615, +18446744073709551615]")
+
+    assert_eq(v.at(0).unwrap().as_big().unwrap(), "18446744073709551615", "hex")
+    assert_eq(v.at(0).unwrap().number_text().unwrap(), "0xFFFFFFFFFFFFFFFF", "with its text")
+    assert_eq(v.at(1).unwrap().as_big().unwrap(), "73786976294838206463", "octal")
+    assert_eq(v.at(2).unwrap(), v.at(0).unwrap(), "a leading zero does not make another number")
+    assert_eq(v.at(3).unwrap(), v.at(0).unwrap(), "nor does a plus sign")
+
+@test
+leading_zeros_do_not_make_a_big() =
+    assert_eq(read("00000000000000000000000000000007"), int_of(7), "thirty-one zeros and a seven is seven")
+
+// -- The rendering ------------------------------------------------------------------------------------
+
+@test
+a_number_renders_as_it_was_written() =
+    val v = read("[1.10, 007, 0x1F, 1e3, 18446744073709551616, !!float 1]")
+
+    assert_eq(v.to_string(), "[1.10, 007, 0x1F, 1e3, 18446744073709551616, 1.0]")
+    assert_eq(read(v.to_string()), v, "and reads back as the same numbers")
+
+@test
+a_computed_number_renders_so_that_it_reads_back() =
+    for v in [int_of(-5), real_of(1.0), real_of(0.1), real_of(1.0e300)]
+        assert_eq(read(v.to_string()), v, v.to_string())
+
+// -- The text of a key --------------------------------------------------------------------------------
+
+@test
+a_key_has_the_text_it_was_written_as() =
+    val v = read("007: a\n1.10: b\nTrue: c\n~: d\n0x10: f\nplain: g\n\"quoted\": h\n")
+
+    var names = ""
+
+    for i in 0..<v.len()
+        names = names + v.entry(i).unwrap().name.unwrap() + "|"
+
+    assert_eq(names, "007|1.10|True|~|0x10|plain|quoted|", "no key is rewritten")
+    assert_eq(v.entry(0).unwrap().key, int_of(7), "and the key is still the number")
+
+@test
+a_key_that_is_a_null_has_the_text_of_that_null() =
+    assert_eq(read("NULL: e").entry(0).unwrap().name.unwrap(), "NULL")
+    assert_eq(read("? \n: i\n").entry(0).unwrap().name.unwrap(), "", "one that was not written has no letters in it")
+
+@test
+a_key_that_is_a_collection_has_no_text() =
+    val v = read("? [a, b]\n: 1\n? {c: d}\n: 2\n")
+
+    assert(v.entry(0).unwrap().name.is_none(), "a sequence")
+    assert(v.entry(1).unwrap().name.is_none(), "a mapping")
+
+@test
+a_built_entry_has_the_text_its_key_prints_as() =
+    assert_eq(entry_of("a", Null).name.unwrap(), "a")
+    assert_eq(entry_of(int_of(7), Null).name.unwrap(), "7")
+    assert_eq(entry_of(Bool(true), Null).name.unwrap(), "true")
+    assert_eq(entry_of(Null, Null).name.unwrap(), "null")
+    assert(entry_of(seq_of([]), Null).name.is_none())

@@ -31,6 +31,8 @@ static void flatten(const yaml_event_t *e, sysl_yaml_event *out) {
     out->start_column = e->start_mark.column;
     out->end_line = e->end_mark.line;
     out->end_column = e->end_mark.column;
+    out->start_index = e->start_mark.index;
+    out->end_index = e->end_mark.index;
 
     switch (e->type) {
     case YAML_STREAM_START_EVENT:
@@ -117,6 +119,8 @@ size_t sysl_yaml_reader_problem_line(const sysl_yaml_reader *r) { return r->pars
 
 size_t sysl_yaml_reader_problem_column(const sysl_yaml_reader *r) { return r->parser.problem_mark.column; }
 
+size_t sysl_yaml_reader_problem_index(const sysl_yaml_reader *r) { return r->parser.problem_mark.index; }
+
 size_t sysl_yaml_reader_problem_offset(const sysl_yaml_reader *r) { return r->parser.problem_offset; }
 
 const char *sysl_yaml_reader_context(const sysl_yaml_reader *r) { return r->parser.context; }
@@ -124,3 +128,5 @@ const char *sysl_yaml_reader_context(const sysl_yaml_reader *r) { return r->pars
 size_t sysl_yaml_reader_context_line(const sysl_yaml_reader *r) { return r->parser.context_mark.line; }
 
 size_t sysl_yaml_reader_context_column(const sysl_yaml_reader *r) { return r->parser.context_mark.column; }
+
+size_t sysl_yaml_reader_context_index(const sysl_yaml_reader *r) { return r->parser.context_mark.index; }

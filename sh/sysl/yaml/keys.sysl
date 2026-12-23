@@ -1,0 +1,126 @@
+module sh.sysl.yaml
+
+import sysl.buf.{Buf, buf}
+
+// Whether a mapping holds one key twice.
+//
+// **Two keys are the same when YAML says the nodes are equal**: the same type, and the same content
+// once each is put in its canonical form. So `1`, `+1` and `0x1` are one key, `a` and `"a"` are one, and
+// `1`, `1.0` and `"1"` are three. A sequence is compared element by element. A mapping used as a key is
+// compared without regard to order, which YAML does not count as content, and that is where this
+// differs from `==`.
+//
+// **The keys are sorted rather than hashed.** A mapping may come from anybody, and the library's hash is
+// the same in every run, so a table of keys can be handed one that puts them all in a single slot. A
+// sort costs the same whatever the keys are.
+
+/** The first key of a mapping that had been written before it, as the positions of the two entries:
+ * the earlier one and the repeat. `None` where every key is written once.
+ */
+private[yaml] repeated_key(entries: Buf[Entry]) -> Option[(usize, usize)]
+    val order = by_key(entries)
+
+    var found: Option[(usize, usize)] = None
+
+    for i in 1..<order.len()
+        val first = order[i - 1]
+        val again = order[i]
+
+        if key_order(entries[first].key, entries[again].key) == Order.Equal
+            // Equal keys keep the order they were written in, so the pair with the earliest repeat
+            // holds that key's first two entries.
+            if found.is_none() || again < found.unwrap().1 then found = Some((first, again))
+
+    found
+end repeated_key
+
+/** The positions of a mapping's entries in the order of their keys; equal keys stay as written. */
+private by_key(entries: Buf[Entry]) -> Buf[usize]
+    var order: Buf[usize] = buf()
+
+    for i in 0..<entries.len()
+        order.push(i)
+
+    order.sort_stable_by((i, j) -> key_order(entries[i].key, entries[j].key) == Order.Less)
+    order
+end by_key
+
+/** A total order over values in which `Equal` is YAML's equality. What it puts first means nothing. */
+private key_order(a: Value, b: Value) -> Order
+    a match
+        Bool(x) -> b match
+            Bool(y) -> return usize(if x then 1 else 0).compare(usize(if y then 1 else 0))
+            _ -> ()
+        Int(x, _) -> b match
+            Int(y, _) -> return x.compare(y)
+            _ -> ()
+        Big(x, _) -> b match
+            Big(y, _) -> return x.compare(y)
+            _ -> ()
+        Real(x, _) -> b match
+            Real(y, _) -> return real_order(x, y)
+            _ -> ()
+        Str(x) -> b match
+            Str(y) -> return x.compare(y)
+            _ -> ()
+        Seq(x) -> b match
+            Seq(y) -> return seq_order(x, y)
+            _ -> ()
+        Map(x) -> b match
+            Map(y) -> return map_order(x, y)
+            _ -> ()
+        Null -> ()
+
+    rank(a).compare(rank(b))
+end key_order
+
+private rank(v: Value) -> usize = v match
+    Null -> 0
+    Bool(_) -> 1
+    Int(_, _) -> 2
+    Big(_, _) -> 3
+    Real(_, _) -> 4
+    Str(_) -> 5
+    Seq(_) -> 6
+    Map(_) -> 7
+
+// Not-a-number is one value here, below every other, because as a key it is written `.nan` like any
+// other and a second one repeats the first.
+private real_order(a: real, b: real) -> Order
+    if a < b then return Order.Less
+    if a > b then return Order.Greater
+    if a == b then return Order.Equal
+
+    usize(if a == a then 1 else 0).compare(usize(if b == b then 1 else 0))
+end real_order
+
+private seq_order(a: Buf[Value], b: Buf[Value]) -> Order
+    if a.len() != b.len() then return a.len().compare(b.len())
+
+    for i in 0..<a.len()
+        val o = key_order(a[i], b[i])
+
+        if o != Order.Equal then return o
+
+    Order.Equal
+end seq_order
+
+private map_order(a: Buf[Entry], b: Buf[Entry]) -> Order
+    if a.len() != b.len() then return a.len().compare(b.len())
+
+    val in_a = by_key(a)
+    val in_b = by_key(b)
+
+    for i in 0..<a.len()
+        val x = a[in_a[i]]
+        val y = b[in_b[i]]
+        val keys = key_order(x.key, y.key)
+
+        if keys != Order.Equal then return keys
+
+        val values = key_order(x.value, y.value)
+
+        if values != Order.Equal then return values
+
+    Order.Equal
+end map_order

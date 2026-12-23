@@ -1,8 +1,9 @@
 module sh.sysl.yaml
 @tests
 
+import sh.sysl.parsing.source_of
 import sysl.buf.{Buf, buf}
-import sysl.text.{StrBuilder, str_builder}
+import sysl.text.{Search, StrBuilder, str_builder}
 
 // The YAML test suite, run against this binding.
 //
@@ -599,6 +600,92 @@ yaml_test_suite() =
     assert_eq(problems.len(), 0usize, first_problem(problems))
     assert_eq(conforming, CONFORMING, "the number of cases this binding reads exactly as the suite says")
     assert_eq(diverging, DIVERGING, "the number of cases libyaml reads differently, each named above")
+
+/** Every document of the corpus that libyaml reads, read into both trees.
+ *
+ * The documents were written to be awkward, so they are what says a span is right for shapes nobody
+ * thought of: it is inside its parent's, after the node before it, on character boundaries, and has no
+ * blank at either end. The ones that are events and not a tree are named below: a key written twice,
+ * which the suite's event streams have no opinion on.
+ */
+@test
+every_corpus_document_has_sound_positions() =
+    var problems: Buf[string] = buf()
+    var repeated = ""
+
+    for c in corpus()
+        if events_of(c.input).is_err() then continue
+
+        val values = parse_all(c.input)
+
+        parse_all_located(source_of(c.id, c.input)) match
+            Ok(docs) ->
+                if values.is_err() then problems.push(s"${c.id}: parse_all refused what parse_all_located read")
+
+                var from: usize = 0
+
+                for i in 0..<docs.len()
+                    if values.is_ok() && docs[i].value != values.unwrap()[i] then problems.push(s"${c.id}: two values")
+
+                    unsound(c.input, docs[i], from, c.input.len) match
+                        Some(why) -> problems.push(s"${c.id}: $why")
+                        None -> ()
+
+                    from = docs[i].span.end
+            Err(d) ->
+                if values.is_ok() then problems.push(s"${c.id}: parse_all read what parse_all_located refused")
+                if !d.message.ends_with("is already in this mapping") then problems.push(s"${c.id}: ${d.message}")
+
+                repeated = repeated + c.id + " "
+
+    assert_eq(problems.len(), 0usize, first_problem(problems))
+    assert_eq(repeated, REPEATED, "the documents that write a key twice")
+
+/** The one case with a key written twice: `{ &a a: &b b, *a : *b}`, where `*a` is `a` again. */
+private const REPEATED: string = "X38W "
+
+/** What is wrong with where a node is, or `None`. `from` and `to` are what it has to be inside. */
+private unsound(text: string, n: Node, from: usize, to: usize) -> Option[string]
+    val b = text.bytes
+    val at = n.span
+
+    if at.start > at.end || at.start < from || at.end > to then return Some(s"$at is outside $from..<$to")
+
+    for edge in [at.start, at.end]
+        if edge < b.len && b[edge] & 0xC0 == 0x80 then return Some(s"$at splits a character")
+
+    if at.is_empty() then return if n.value.is_null() then None else Some(s"$at is empty and holds ${n.value}")
+
+    if is_space(b[at.start]) || is_space(b[at.end - 1]) then return Some(s"$at has a blank at an end")
+
+    // What is inside an alias was written somewhere else.
+    if b[at.start] == u8('*') then return None
+
+    var last = at.start
+
+    for i in 0..<n.items.len()
+        val inner = unsound(text, n.items[i], last, at.end)
+
+        if inner.is_some() then return inner
+
+        last = n.items[i].span.end
+
+    for i in 0..<n.fields.len()
+        val f = n.fields[i]
+        val key = unsound(text, f.key, last, at.end)
+
+        if key.is_some() then return key
+
+        val inner = unsound(text, f.node, f.key.span.end, at.end)
+
+        if inner.is_some() then return inner
+
+        last = f.node.span.end
+
+    None
+end unsound
+
+private is_space(b: u8) -> bool = b == u8(' ') || b == u8('\t') || b == u8('\n') || b == u8('\r')
 
 /** The first thing that went wrong, which is the one a person reads. */
 private first_problem(problems: Buf[string]) -> string =

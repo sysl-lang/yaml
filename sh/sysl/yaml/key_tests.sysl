@@ -1,0 +1,119 @@
+module sh.sysl.yaml
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.text.join
+
+// A key written twice in one mapping: what counts as the same key, and what the refusal says.
+
+/** The key a document is refused for, with the lines, counted from one, of its two places. */
+private refused(text: string) -> (string, usize, usize) =
+    parse(text).expect_err(s"a key is written twice in: $text") match
+        DuplicateKey(key, first, at) -> (key, first.line + 1, at.line + 1)
+        e -> panic(s"expected a duplicate key, got ${describe(e)}")
+
+private accepted(text: string) = assert(parse(text).is_ok(), s"every key is different in: $text")
+
+@test
+a_key_written_twice_is_refused_with_both_lines() =
+    assert_eq(refused("a: 1\nb: 2\na: 3\n"), ("a", 1, 3))
+    assert_eq(describe(parse("a: 1\nb: 2\na: 3\n").expect_err("a repeat")),
+              "the key 'a' is written twice in one mapping, at line 1 and at line 3")
+
+@test
+the_refusal_says_where_each_key_is() =
+    parse("x:\n  a: 1\n  a: 2\n").expect_err("a repeat") match
+        DuplicateKey(_, first, at) ->
+            assert_eq((first.line, first.column, first.offset), (1, 2, 5))
+            assert_eq((at.line, at.column, at.offset), (2, 2, 12))
+        e -> panic(describe(e))
+
+@test
+the_first_repeat_is_the_one_reported() =
+    assert_eq(refused("b: 1\na: 2\nb: 3\na: 4\n"), ("b", 1, 3), "b is repeated before a is")
+    assert_eq(refused("a: 1\na: 2\na: 3\n"), ("a", 1, 2), "the first two of three")
+
+@test
+quoting_does_not_make_another_key() =
+    assert_eq(refused("a: 1\n\"a\": 2\n"), ("a", 1, 2), "plain and double-quoted")
+    assert_eq(refused("'a': 1\n\"\\x61\": 2\n"), ("a", 1, 2), "single-quoted and escaped")
+    assert_eq(refused("? |-\n  a\n: 1\na: 2\n"), ("a", 1, 4), "a literal block and plain")
+
+@test
+a_number_is_one_key_however_it_is_written() =
+    assert_eq(refused("1: a\n0x1: b\n"), ("0x1", 1, 2), "decimal and hex")
+    assert_eq(refused("7: a\n007: b\n"), ("007", 1, 2), "with leading zeros")
+    assert_eq(refused("1.1: a\n1.10: b\n"), ("1.10", 1, 2), "reals")
+    assert_eq(refused("0.0: a\n-0.0: b\n"), ("-0.0", 1, 2), "zero has no sign here")
+    assert_eq(refused("18446744073709551615: a\n0xFFFFFFFFFFFFFFFF: b\n"), ("0xFFFFFFFFFFFFFFFF", 1, 2), "past a long")
+    assert_eq(refused(".nan: a\n.NaN: b\n"), (".NaN", 1, 2), "not-a-number is one key")
+
+@test
+null_and_the_booleans_are_one_key_however_written() =
+    assert_eq(refused("~: a\nnull: b\n"), ("null", 1, 2))
+    assert_eq(refused("true: a\nTRUE: b\n"), ("TRUE", 1, 2))
+
+// The type is part of a node's identity, so these are different keys and a document may hold both.
+@test
+keys_of_two_types_are_two_keys() =
+    accepted("1: a\n\"1\": b\n1.0: c\n")
+    accepted("true: a\n\"true\": b\n")
+    accepted("~: a\n\"~\": b\n\"\": c\n")
+    accepted("a: 1\nA: 2\n")
+    accepted("true: a\nfalse: b\n")
+
+@test
+a_tag_decides_which_key_it_is() =
+    assert_eq(refused("\"1\": a\n!!str 1: b\n"), ("1", 1, 2), "!!str makes it the string")
+    accepted("1: a\n!!str 1: b\n")
+    assert_eq(refused("a: 1\n!x a: 2\n"), ("a", 1, 2), "a tag nobody here knows leaves the same value")
+
+@test
+a_sequence_may_be_repeated_as_a_key() =
+    assert_eq(refused("? [a, 1]\n: x\n? [a, 0x1]\n: y\n"), ("[a, 0x1]", 1, 3))
+    accepted("? [a, b]\n: x\n? [b, a]\n: y\n? [a]\n: z\n")
+
+@test
+the_order_of_a_mapping_used_as_a_key_does_not_count() =
+    assert_eq(refused("? {a: 1, b: 2}\n: x\n? {b: 2, a: 1}\n: y\n"), ("{b: 2, a: 1}", 1, 3))
+    accepted("? {a: 1, b: 2}\n: x\n? {a: 2, b: 1}\n: y\n? {a: 1}\n: z\n")
+
+@test
+a_long_collection_is_outlined_in_the_message() =
+    assert_eq(refused("? [a, [b], {c: d}, e]\n: 1\n? [a, [b], {c: d}, e]\n: 2\n").0, "[a, [...], {...}, ...]")
+
+@test
+an_alias_is_the_key_its_anchor_named() =
+    assert_eq(refused("&k a: 1\n*k : 2\n"), ("a", 1, 2))
+
+@test
+each_mapping_has_its_own_keys() =
+    accepted("a:\n  a: 1\nb:\n  a: 1\n")
+    accepted("- a: 1\n- a: 2\n")
+    assert(parse_all("a: 1\n---\na: 2\n").is_ok(), "and so has each document")
+
+@test
+a_repeat_is_found_in_flow_style_and_below_the_top() =
+    assert_eq(refused("x: {a: 1, a: 2}\n"), ("a", 1, 1))
+    assert_eq(refused("x:\n  - y:\n      a: 1\n      a: 2\n"), ("a", 3, 4))
+
+// A merge key is an ordinary key, so nothing it names is a key of the mapping it is in.
+@test
+a_merge_key_repeats_only_itself() =
+    accepted("base: &b {a: 1}\nd:\n  <<: *b\n  a: 2\n")
+    accepted("p: &p {a: 1}\nq: &q {a: 2}\nd:\n  <<: [*p, *q]\n")
+    assert_eq(refused("p: &p {a: 1}\nq: &q {b: 2}\nd:\n  <<: *p\n  <<: *q\n"), ("<<", 4, 5))
+
+// Every key is compared with every other by a sort, so a large mapping takes no noticeable time.
+@test
+a_large_mapping_is_checked_quickly() =
+    var lines: Buf[string] = buf()
+
+    for i in 0..<50000
+        lines.push(s"key-$i: 1\n")
+
+    accepted(join(lines.view(), ""))
+
+    lines.push("key-31: 2\n")
+
+    assert_eq(refused(join(lines.view(), "")), ("key-31", 32, 50001))

@@ -33,13 +33,17 @@ import sysl.text.{from_cstring, from_utf8}
 
 // ## Where something is
 //
-// Both are zero-based, which is libyaml's convention and not a person's: a diagnostic that quotes
-// them adds one.
+// All three numbers are zero-based, which is libyaml's convention and not a person's: a diagnostic
+// that quotes a line or a column adds one.
 
-/** A place in the document. */
+/** A place in the document. `line` and `column` are for a person, and `column` counts characters;
+ * `offset` is for a program, and counts **bytes** of the text that was handed over, a byte order mark
+ * included, so it indexes that text.
+ */
 struct Mark
     line: usize
     column: usize
+    offset: usize
 
 // ## What can go wrong
 
@@ -95,6 +99,12 @@ enum Error
      * should hear about a second `---` rather than silently read the first.
      */
     NotOneDocument(count: usize)
+
+    /** One mapping holds the same key twice, which YAML forbids. `key` is the key's text, or an
+     * outline of one that is a sequence or a mapping; `first` is where it was written first and `at`
+     * where it was written again.
+     */
+    DuplicateKey(key: string, first: Mark, at: Mark)
 end Error
 
 /** One line saying what went wrong, for a program that has nowhere better to put it. */
@@ -108,6 +118,8 @@ describe(e: Error) -> string = e match
     TooLarge(n) -> s"the document expands to more than ${n} nodes"
     TooDeep(n) -> s"the document nests deeper than ${n}"
     NotOneDocument(n) -> s"the stream carries ${n} documents, not one"
+    DuplicateKey(key, first, at) ->
+        s"the key '${key}' is written twice in one mapping, at line ${first.line + 1} and at line ${at.line + 1}"
 
 // ## How a scalar was written
 //
@@ -193,6 +205,12 @@ struct Parser
     private storage: [c.READER_WORDS]u64
     private ended: bool
 
+    // One place in `src`, as a count of characters and as the byte that count comes to. libyaml's
+    // marks count characters, and each is close to the one before it, so stepping from the last
+    // answer converts them all in one pass over the text.
+    private chars: usize
+    private byte: usize
+
     private raw(*self) -> *c.Reader = ptr_cast(&self.storage[0])
 
     /** Whether the stream has ended. `next` answers `StreamEnd` for ever once it has. */
@@ -205,14 +223,14 @@ struct Parser
      * error about something the caller did not do.
      */
     next(*self) -> Result[Located, Error]
-        if self.ended then return Ok(Located(StreamEnd, Mark(0, 0), Mark(0, 0)))
+        if self.ended then return Ok(Located(StreamEnd, Mark(0, 0, 0), Mark(0, 0, 0)))
 
-        var e = c.Event(0, 0, 0, 0, null, null, null, 0, 0, 0, 0, 0)
+        var e = c.Event(0, 0, 0, 0, null, null, null, 0, 0, 0, 0, 0, 0, 0)
 
         if c.reader_next(self.raw(), &e) == 0 then return Err(self.failure())
 
-        val start = Mark(e.start_line, e.start_column)
-        val fin = Mark(e.end_line, e.end_column)
+        val start = Mark(e.start_line, e.start_column, self.byte_of(e.start_index))
+        val fin = Mark(e.end_line, e.end_column, self.byte_of(e.end_index))
 
         val ev = if e.kind == c.STREAM_START_EVENT then
             StreamStart
@@ -243,6 +261,23 @@ struct Parser
         Ok(Located(ev, start, fin))
     end next
 
+    /** The byte that a count of characters, as libyaml's marks have it, comes to. */
+    private byte_of(*self, index: usize) -> usize
+        val b = self.src.bytes
+
+        while self.chars < index && self.byte < b.len
+            self.byte += 1
+            while self.byte < b.len && is_continuation(b[self.byte]) do self.byte += 1
+            self.chars += 1
+
+        while self.chars > index
+            self.byte -= 1
+            while is_continuation(b[self.byte]) do self.byte -= 1
+            self.chars -= 1
+
+        self.byte
+    end byte_of
+
     /** What libyaml says about the failure it has just reported. */
     private failure(*self) -> Error
         val r = self.raw()
@@ -256,8 +291,17 @@ struct Parser
         else
             Some(message_at(c.reader_context(r), ""))
 
-        Syntax(problem, Mark(c.reader_problem_line(r), c.reader_problem_column(r)), context,
-               Mark(c.reader_context_line(r), c.reader_context_column(r)), stage)
+        val at = if stage == Reader then
+            mark_of_byte(self.src.bytes, c.reader_problem_offset(r))
+        else
+            Mark(c.reader_problem_line(r), c.reader_problem_column(r), self.byte_of(c.reader_problem_index(r)))
+
+        val context_at = if context.is_none() then
+            at
+        else
+            Mark(c.reader_context_line(r), c.reader_context_column(r), self.byte_of(c.reader_context_index(r)))
+
+        Syntax(problem, at, context, context_at, stage)
     end failure
 end Parser
 
@@ -276,13 +320,36 @@ impl Drop for Parser
  * The text is not copied and not scanned here: nothing is read until `next` is called.
  */
 parser(text: string) -> Result[&Parser, Error]
-    var p: &Parser = Parser(text, [0; c.READER_WORDS], false)
+    var p: &Parser = Parser(text, [0; c.READER_WORDS], false, 0, bom_len(text.bytes))
     val b = p.src.bytes
 
     if c.reader_init(p.raw(), as_ptr(b), b.len) == 0 then return Err(OutOfMemory)
 
     Ok(p)
 end parser
+
+private is_continuation(b: u8) -> bool = b & 0xC0 == 0x80
+
+// How long the byte order mark is, which libyaml passes over without counting it.
+private bom_len(b: []const u8) -> usize =
+    if b.len >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF then 3 else 0
+
+// The mark of a byte, for the one stage of libyaml that names a byte and no mark.
+private mark_of_byte(b: []const u8, offset: usize) -> Mark
+    val stop = if offset < b.len then offset else b.len
+
+    var line: usize = 0
+    var column: usize = 0
+
+    for i in bom_len(b)..<stop
+        if b[i] == u8('\n') || b[i] == u8('\r') && (i + 1 >= b.len || b[i + 1] != u8('\n'))
+            line += 1
+            column = 0
+        elif !is_continuation(b[i]) then
+            column += 1
+
+    Mark(line, column, stop)
+end mark_of_byte
 
 // ## Reading the pieces of an event
 //

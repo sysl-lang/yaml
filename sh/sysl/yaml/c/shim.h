@@ -63,6 +63,8 @@ typedef struct {
     size_t start_column;
     size_t end_line;
     size_t end_column;
+    size_t start_index;   /* counted in characters from the first after a byte order mark */
+    size_t end_index;
 } sysl_yaml_event;
 
 /* Nonzero on success. `input` must stay alive and unmoved until `done`:
@@ -87,6 +89,9 @@ const char *sysl_yaml_reader_problem(const sysl_yaml_reader *r);
 /* Where the failure was, zero-based. Meaningless unless `next` answered zero. */
 size_t sysl_yaml_reader_problem_line(const sysl_yaml_reader *r);
 size_t sysl_yaml_reader_problem_column(const sysl_yaml_reader *r);
+size_t sysl_yaml_reader_problem_index(const sysl_yaml_reader *r);
+
+/* The byte a READER failure is at: that stage has no mark, only this. */
 size_t sysl_yaml_reader_problem_offset(const sysl_yaml_reader *r);
 
 /* What was being parsed when it failed -- "while parsing a block mapping" and
@@ -95,5 +100,6 @@ size_t sysl_yaml_reader_problem_offset(const sysl_yaml_reader *r);
 const char *sysl_yaml_reader_context(const sysl_yaml_reader *r);
 size_t sysl_yaml_reader_context_line(const sysl_yaml_reader *r);
 size_t sysl_yaml_reader_context_column(const sysl_yaml_reader *r);
+size_t sysl_yaml_reader_context_index(const sysl_yaml_reader *r);
 
 #endif

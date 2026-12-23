@@ -1,6 +1,7 @@
 module sh.sysl.yaml
 
 import sysl.buf.{Buf, buf}
+import sysl.text.parse_real
 
 // The value a document reads into, and the two things a caller does with one that a `match` does not
 // do well: ask what it is, and reach into it by name or by position.
@@ -22,12 +23,25 @@ struct Entry
     key: Value
     value: Value
 
+    /** The key's text, as the document has it: `007`, `1.10`, `True` and `~` are those, where `key`
+     * is the number, the boolean or the null they resolve to. **This is what turns a key into a
+     * string.** `None` for a key that is a sequence or a mapping, which has no text of its own.
+     */
+    name: Option[string]
+
 /** A YAML value.
  *
  * **Numbers are two variants rather than one**, for `json`'s reason: carrying every number as a
  * `real` loses the exact value of an integer past 2^53, where a timestamp in milliseconds lives, and
  * carrying every number as a `long` cannot represent `0.5`. A plain scalar with no fraction and no
- * exponent reads as `Int`; one with either reads as `Real`.
+ * exponent reads as `Int`; one with either reads as `Real`. A whole number past what a `long` holds
+ * is a `Big`, whose `digits` are its value in decimal; the reader never answers `Big` where an `Int`
+ * would do.
+ *
+ * **Each of the three carries the text it was written as**, because the number does not say it:
+ * `1.10` is the version one-ten and the number 1.1, and `007`, `0x7` and `+7` are one integer. The
+ * text decides nothing here — it takes no part in `==` — and is what the value prints as. `int_of`
+ * and `real_of` make a number a program has computed.
  *
  * **A timestamp is a `Str`.** The YAML 1.1 type repertoire had one and the 1.2 core schema does not,
  * and a reader that resolved some strings into dates would be making a decision the document did not
@@ -36,8 +50,9 @@ struct Entry
 enum Value
     Null
     Bool(b: bool)
-    Int(n: long)
-    Real(x: real)
+    Int(n: long, text: string)
+    Big(digits: string, text: string)
+    Real(x: real, text: string)
     Str(s: string)
     Seq(items: Buf[Value])
     Map(entries: Buf[Entry])
@@ -52,8 +67,9 @@ enum Value
     is_bool(self) -> bool = self.as_bool().is_some()
 
     is_number(self) -> bool = self match
-        Int(_) -> true
-        Real(_) -> true
+        Int(_, _) -> true
+        Big(_, _) -> true
+        Real(_, _) -> true
         _ -> false
 
     is_str(self) -> bool = self.as_str().is_some()
@@ -79,15 +95,33 @@ enum Value
      * `Eq` gives: `1` and `1.0` are two different texts.
      */
     as_int(self) -> Option[long] = self match
-        Int(n) -> Some(n)
+        Int(n, _) -> Some(n)
         _ -> None
 
-    /** The number this is, as a `real`. **An `Int` widens**, which is the one place this family does
+    /** The decimal digits of a whole number too large for a `long`, with a `-` where it is negative.
+     * `None` for every other shape, an `Int` included: a caller reaching for this is asking for what
+     * `as_int` could not answer.
+     */
+    as_big(self) -> Option[string] = self match
+        Big(digits, _) -> Some(digits)
+        _ -> None
+
+    /** The number this is, as a `real`. **An `Int` and a `Big` widen**, which is the one place this family does
      * convert — a caller asking for a `real` has said it does not care how the number was written.
      */
     as_real(self) -> Option[real] = self match
-        Real(x) -> Some(x)
-        Int(n) -> Some(real(n))
+        Real(x, _) -> Some(x)
+        Int(n, _) -> Some(real(n))
+        Big(digits, _) -> parse_real(digits).ok()
+        _ -> None
+
+    /** The text a number was written as, or `None` for a value that is not a number: `1.10` where
+     * `as_real` answers 1.1, and what an exact decimal is made from.
+     */
+    number_text(self) -> Option[string] = self match
+        Int(_, text) -> Some(text)
+        Big(_, text) -> Some(text)
+        Real(_, text) -> Some(text)
         _ -> None
 
     as_str(self) -> Option[string] = self match
@@ -120,9 +154,12 @@ enum Value
 
     /** The value written under a string key, or `None` where there is none.
      *
-     * **The scan is linear and the first match wins.** YAML forbids a duplicate key and libyaml does
-     * not enforce it, so a document may still carry one; taking the first keeps this agreeing with
-     * what a caller walking the entries in order would find.
+     * **The scan is linear and the first match wins**, which only a mapping a program built can show:
+     * a document that writes a key twice is refused.
+     *
+     * **It finds string keys**, so `get("007")` is `None` where the document wrote a bare `007`. A
+     * document may hold both `1` and `"1"`, and they are two keys. `Entry.name` is what a caller
+     * treating every key as text compares.
      *
      * **A `<<` merge key is an ordinary key here** and is not folded into the mapping — see the
      * README. So `get("<<")` answers whatever the document wrote there.
@@ -143,15 +180,17 @@ enum Value
     has(self, key: string) -> bool = self.get(key).is_some()
 end Value
 
-/** Two entries are equal when they were written under equal keys and hold equal values. */
+/** Two entries are equal when their keys are equal and their values are, however each was written. */
 impl Eq for Entry
     eq(self, rhs: Entry) -> bool = self.key == rhs.key && self.value == rhs.value
 
 /** Two values are equal when they are the same shape holding equal things.
  *
  * **The two numeric variants do not meet**, so `Int(1)` and `Real(1.0)` are not equal: this equality
- * is about two *documents* saying the same thing, and `1` and `1.0` are two different texts. A
- * caller comparing numbers regardless of how they were written has `as_real` and the language's `==`.
+ * is about two *documents* saying the same thing, and YAML's `1` and `1.0` are of two different types.
+ * **How a number was written is not part of it**: `12`, `+12` and `0xC` are equal, and so are `1.1` and
+ * `1.10`. A caller that wants `1` to equal `1.0` compares `as_real`; one that wants `1.1` and `1.10`
+ * apart compares `number_text`.
  *
  * **Mappings compare in order**, for the same reason: what is held is the sequence the document
  * wrote, and a reordering is a different text.
@@ -163,11 +202,14 @@ impl Eq for Value
             Bool(a) -> rhs match
                 Bool(b) -> a == b
                 _ -> false
-            Int(a) -> rhs match
-                Int(b) -> a == b
+            Int(a, _) -> rhs match
+                Int(b, _) -> a == b
                 _ -> false
-            Real(a) -> rhs match
-                Real(b) -> a == b
+            Big(a, _) -> rhs match
+                Big(b, _) -> a == b
+                _ -> false
+            Real(a, _) -> rhs match
+                Real(b, _) -> a == b
                 _ -> false
             Str(a) -> rhs match
                 Str(b) -> a == b
@@ -216,4 +258,21 @@ map_of(entries: []const Entry) -> Value
 end map_of
 
 /** One entry with a string key, which is nearly every entry anybody writes. */
-entry_of(key: string, value: Value) -> Entry = Entry(Str(key), value)
+entry_of(key: string, value: Value) -> Entry = Entry(Str(key), value, Some(key))
+
+/** One entry with a key of any shape, whose `name` is the text that key prints as. */
+entry_of(key: Value, value: Value) -> Entry
+    val name = key match
+        Null -> Some("null")
+        Bool(b) -> Some(if b then "true" else "false")
+        Str(s) -> Some(s)
+        _ -> key.number_text()
+
+    Entry(key, value, name)
+end entry_of
+
+/** An integer a program has computed, written in decimal. */
+int_of(n: long) -> Value = Int(n, n.to_string())
+
+/** A real a program has computed, written in the fewest digits that read back as the same one. */
+real_of(x: real) -> Value = Real(x, real_text(x))
